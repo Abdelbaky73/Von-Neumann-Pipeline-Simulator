@@ -228,7 +228,7 @@ static void run_simulation(const char *filename) {
             }
         }
         int stalled = (ID_Stage.is_active && ID_Stage.cycles_remaining == 0);
-        if (!stalled && clock_cycle % 2 != 0 && PC >= 0 && PC < 1024) {
+        if (!stalled && !ID_Stage.is_active && clock_cycle % 2 != 0 && PC >= 0 && PC < 1024) {
             IF_Stage.is_active = 1;
             Fetch();
             if (IF_Stage.is_active) {

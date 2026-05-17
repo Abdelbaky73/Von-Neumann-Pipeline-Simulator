@@ -1,6 +1,10 @@
 #include "parser.h"
 #include <ctype.h>
 
+#ifdef _WIN32
+#define strcasecmp _stricmp
+#endif
+
 /* ============================================================
  *  Assembly Parser — reads text file, encodes to 32-bit binary,
  *  stores into memory[] (instruction segment 0–1023).
