@@ -74,6 +74,17 @@ const Simulator = (() => {
   // Timeline data: timeline[instrIndex] = { stages: { cycle: stageName } }
   let timeline = {};
 
+  // Per-cycle stage snapshots: captured after each stage executes but before
+  // the pipeline register is transferred. This keeps the stage panel in sync
+  // with the timeline, both of which reflect "during cycle N" state.
+  let cycleStages = {
+    IF:  emptyCtx(),
+    ID:  emptyCtx(),
+    EX:  emptyCtx(),
+    MEM: emptyCtx(),
+    WB:  emptyCtx()
+  };
+
   /* ── Logging helper ───────────────────────────────────────── */
   function addLog(msg, type) {
     log.push({ msg, type: type || 'info' });
@@ -477,6 +488,12 @@ const Simulator = (() => {
 
     clock_cycle++;
     IF_Snapshot = emptyCtx(); // reset snapshot each cycle
+    // Reset per-cycle stage display snapshots
+    cycleStages.IF  = emptyCtx();
+    cycleStages.ID  = emptyCtx();
+    cycleStages.EX  = emptyCtx();
+    cycleStages.MEM = emptyCtx();
+    cycleStages.WB  = emptyCtx();
     addLog(`━━━ Cycle ${clock_cycle} ━━━`, 'cycle');
 
     // Check termination
@@ -509,12 +526,14 @@ const Simulator = (() => {
         ID_Stage = emptyCtx();
       }
       WriteBack();
+      cycleStages.WB = { ...WB_Stage }; // snapshot WB during this cycle, before clearing
       WB_Stage = emptyCtx();
     }
 
     // 2. MEMORY
     if (MEM_Stage.is_active) {
       MemoryAccess();
+      cycleStages.MEM = { ...MEM_Stage }; // snapshot MEM during this cycle, before transfer
       WB_Stage = { ...MEM_Stage };
       MEM_Stage = emptyCtx();
     }
@@ -523,6 +542,7 @@ const Simulator = (() => {
     if (EX_Stage.is_active) {
       EX_Stage.cycles_remaining++;
       Execute();
+      cycleStages.EX = { ...EX_Stage }; // snapshot EX during this cycle, before potential transfer
       if (EX_Stage.cycles_remaining === 2) {
         MEM_Stage = { ...EX_Stage };
         MEM_Stage.cycles_remaining = 0;
@@ -535,9 +555,11 @@ const Simulator = (() => {
     if (ID_Stage.is_active) {
       if (ID_Stage.cycles_remaining === 0 && checkLoadUseHazard()) {
         stalled = true;
+        cycleStages.ID = { ...ID_Stage }; // instruction is stalled, still in ID
       } else {
         ID_Stage.cycles_remaining++;
         Decode();
+        cycleStages.ID = { ...ID_Stage }; // snapshot ID during this cycle, before potential transfer
         if (ID_Stage.cycles_remaining === 2) {
           EX_Stage = { ...ID_Stage };
           EX_Stage.cycles_remaining = 0;
@@ -552,6 +574,7 @@ const Simulator = (() => {
       Fetch();
       if (IF_Stage.is_active) {
         IF_Snapshot = { ...IF_Stage };  // <-- save for UI
+        cycleStages.IF = { ...IF_Stage }; // snapshot IF during this cycle, before transfer to ID
         ID_Stage = { ...IF_Stage };
         IF_Stage = emptyCtx();
       }
@@ -580,10 +603,16 @@ const Simulator = (() => {
     WB_Stage = emptyCtx();
     instructionTexts = [];
     timeline = {};
+    cycleStages = { IF: emptyCtx(), ID: emptyCtx(), EX: emptyCtx(), MEM: emptyCtx(), WB: emptyCtx() };
   }
 
   function loadProgram(text) {
+    const savedRegisters = Array.from(registers);
     reset();
+    // Restore user-initialized register values (skip R0, which is hardwired to 0)
+    for (let i = 1; i < 32; i++) {
+      registers[i] = savedRegisters[i];
+    }
     parseProgram(text);
   }
 
@@ -595,11 +624,11 @@ const Simulator = (() => {
       instruction_count,
       memory,
       registers: Array.from(registers),
-      IF: { ...IF_Snapshot },
-      ID: { ...ID_Stage },
-      EX: { ...EX_Stage },
-      MEM: { ...MEM_Stage },
-      WB: { ...WB_Stage },
+      IF:  { ...cycleStages.IF },
+      ID:  { ...cycleStages.ID },
+      EX:  { ...cycleStages.EX },
+      MEM: { ...cycleStages.MEM },
+      WB:  { ...cycleStages.WB },
       log: [...log],
       timeline: JSON.parse(JSON.stringify(timeline)),
       instructionTexts: [...instructionTexts]
