@@ -330,6 +330,18 @@ body {
   transform: translateY(-1px);
 }
 
+.btn--danger {
+  background: var(--danger);
+  color: white;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.25);
+}
+
+.btn--danger:hover {
+  background: #DC2626;
+  box-shadow: 0 0 20px rgba(239, 68, 68, 0.35);
+  transform: translateY(-1px);
+}
+
 .btn--accent {
   background: var(--accent-soft);
   color: var(--accent);

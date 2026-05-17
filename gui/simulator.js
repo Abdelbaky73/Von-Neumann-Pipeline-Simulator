@@ -612,9 +612,21 @@ const Simulator = (() => {
     return entries;
   }
 
+  function setRegister(index, val) {
+    if (index > 0 && index < 32) {
+      registers[index] = val;
+    }
+  }
+
+  function setMemory(addr, val) {
+    if (addr >= 0 && addr < 2048) {
+      memory[addr] = val;
+    }
+  }
+
   return {
     OP, OPCODE_NAMES, opName, getFormat, FORMAT_R, FORMAT_I, FORMAT_J,
-    reset, loadProgram, step, getState, consumeLog
+    reset, loadProgram, step, getState, consumeLog, setRegister, setMemory
   };
 
 })();

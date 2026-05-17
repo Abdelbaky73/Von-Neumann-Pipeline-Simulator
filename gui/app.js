@@ -203,7 +203,7 @@
     updateStage('IF', state.IF, {
       'if-pc':  state.IF.is_active ? `${state.IF.instruction_address}` : '—',
       'if-raw': state.IF.is_active ? `0x${(state.IF.raw_instruction >>> 0).toString(16).padStart(8, '0')}` : '—',
-    });
+    }, state.instructionTexts);
 
     updateStage('ID', state.ID, {
       'id-op':    state.ID.is_active ? Simulator.opName(state.ID.opcode) : '—',
@@ -211,26 +211,26 @@
       'id-r2':    state.ID.is_active ? `R${state.ID.r2}` : '—',
       'id-r3':    state.ID.is_active ? formatR3Imm(state.ID) : '—',
       'id-cycle': state.ID.is_active ? `${state.ID.cycles_remaining}/2` : '—',
-    });
+    }, state.instructionTexts);
 
     updateStage('EX', state.EX, {
       'ex-op':     state.EX.is_active ? Simulator.opName(state.EX.opcode) : '—',
       'ex-alu':    state.EX.is_active ? `${state.EX.alu_result}` : '—',
       'ex-branch': state.EX.is_active ? (state.EX.branch_taken ? `→ ${state.EX.branch_target}` : 'No') : '—',
       'ex-cycle':  state.EX.is_active ? `${state.EX.cycles_remaining}/2` : '—',
-    });
+    }, state.instructionTexts);
 
     updateStage('MEM', state.MEM, {
       'mem-op':   state.MEM.is_active ? Simulator.opName(state.MEM.opcode) : '—',
       'mem-addr': state.MEM.is_active ? (state.MEM.mem_read || state.MEM.mem_write ? `${state.MEM.val_r2 + state.MEM.imm}` : '—') : '—',
       'mem-data': state.MEM.is_active ? (state.MEM.mem_read ? `${state.MEM.mem_read_data}` : state.MEM.mem_write ? `${state.MEM.val_r1}` : '—') : '—',
-    });
+    }, state.instructionTexts);
 
     updateStage('WB', state.WB, {
       'wb-op':    state.WB.is_active ? Simulator.opName(state.WB.opcode) : '—',
       'wb-dest':  state.WB.is_active && state.WB.reg_write ? `R${state.WB.dest_reg}` : '—',
       'wb-value': state.WB.is_active && state.WB.reg_write ? `${state.WB.mem_to_reg ? state.WB.mem_read_data : state.WB.alu_result}` : '—',
-    });
+    }, state.instructionTexts);
 
     // Registers
     for (let i = 0; i < 32; i++) {
@@ -263,14 +263,16 @@
     }
   }
 
-  function updateStage(id, stageData, fields) {
+  function updateStage(id, stageData, fields, instrTexts) {
     const el = $(`#stage-${id}`);
     const statusEl = $(`#${id.toLowerCase()}-status`);
 
     if (stageData.is_active) {
       el.classList.add('active');
       el.classList.remove('flushed');
-      statusEl.textContent = 'Active';
+      statusEl.textContent = (instrTexts && instrTexts[stageData.instruction_address]) 
+        ? instrTexts[stageData.instruction_address] 
+        : 'Active';
     } else {
       el.classList.remove('active');
       el.classList.remove('flushed');
@@ -348,9 +350,22 @@
     logConsole.scrollTop = logConsole.scrollHeight;
   }
 
+  function setRunButtonState(isRunning) {
+    const btn = $('#btnRun');
+    if (isRunning) {
+      btn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg> Stop';
+      btn.classList.add('btn--danger');
+      btn.classList.remove('btn--primary');
+    } else {
+      btn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg> Run';
+      btn.classList.add('btn--primary');
+      btn.classList.remove('btn--danger');
+    }
+  }
+
   // Step button
   $('#btnStep').addEventListener('click', () => {
-    if (runTimer) { clearInterval(runTimer); runTimer = null; }
+    if (runTimer) { clearInterval(runTimer); runTimer = null; setRunButtonState(false); }
 
     const state = Simulator.getState();
     if (state.clock_cycle === 0) {
@@ -371,6 +386,7 @@
     if (runTimer) {
       clearInterval(runTimer);
       runTimer = null;
+      setRunButtonState(false);
       statusInd.className = 'status-indicator';
       statusText.textContent = 'Paused';
       return;
@@ -387,12 +403,14 @@
     }
 
     const speed = parseInt($('#speedSlider').value, 10);
+    setRunButtonState(true);
     runTimer = setInterval(() => {
       const running = Simulator.step();
       updateUI();
       if (!running) {
         clearInterval(runTimer);
         runTimer = null;
+        setRunButtonState(false);
       }
     }, speed);
   });
@@ -400,6 +418,7 @@
   // Reset button
   $('#btnReset').addEventListener('click', () => {
     if (runTimer) { clearInterval(runTimer); runTimer = null; }
+    setRunButtonState(false);
     Simulator.reset();
     prevRegisters = new Array(32).fill(0);
     logConsole.innerHTML = '<div class="log-entry log-entry--info">Pipeline simulator reset. Ready.</div>';
@@ -428,6 +447,82 @@ ADDI R12 R0 100
 J 0`;
     updateLineNumbers();
     addUILog('Sample program loaded. Press Run or Step to begin.', 'info');
+  });
+
+  /* ── Direct Editing (Registers & Memory) ───────────────────── */
+  function makeEditable(el, currentValue, onSave) {
+    if (el.querySelector('input')) return;
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.value = currentValue;
+    input.className = 'editor-input';
+    input.style.width = '100px';
+    input.style.background = 'var(--bg-surface)';
+    input.style.color = 'var(--text-primary)';
+    input.style.border = '1px solid var(--accent)';
+    input.style.borderRadius = 'var(--radius-sm)';
+    input.style.padding = '0 4px';
+    input.style.fontFamily = 'var(--font-mono)';
+    input.style.fontSize = 'inherit';
+    input.style.textAlign = 'right';
+    
+    el.innerHTML = '';
+    el.appendChild(input);
+    input.focus();
+    input.select();
+    
+    let saved = false;
+    function save() {
+      if (saved) return;
+      saved = true;
+      const val = parseInt(input.value, 10);
+      if (!isNaN(val)) onSave(val);
+      updateUI();
+    }
+    
+    input.addEventListener('blur', save);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') save();
+      if (e.key === 'Escape') { saved = true; updateUI(); }
+    });
+  }
+
+  registerGrid.addEventListener('dblclick', (e) => {
+    const cell = e.target.closest('.reg-cell');
+    if (!cell) return;
+    const valSpan = cell.querySelector('.reg-value');
+    if (!valSpan) return;
+    const regIdMatch = cell.id.match(/reg-(\d+)/);
+    if (regIdMatch) {
+      const regIdx = parseInt(regIdMatch[1], 10);
+      if (regIdx === 0) {
+        addUILog("Cannot edit R0. It is hardwired to 0.", "hazard");
+        return;
+      }
+      const state = Simulator.getState();
+      makeEditable(valSpan, state.registers[regIdx], (newVal) => {
+        Simulator.setRegister(regIdx, newVal);
+        addUILog(`Manually updated R${regIdx} to ${newVal}`, "success");
+      });
+    }
+  });
+
+  memoryGrid.addEventListener('dblclick', (e) => {
+    const row = e.target.closest('.mem-row');
+    if (!row) return;
+    const valSpan = row.querySelector('.mem-val');
+    if (!valSpan) return;
+    const addrSpan = row.querySelector('.mem-addr');
+    if (!addrSpan) return;
+    const addrMatch = addrSpan.textContent.match(/\[(\d+)\]/);
+    if (addrMatch) {
+      const addr = parseInt(addrMatch[1], 10);
+      const state = Simulator.getState();
+      makeEditable(valSpan, state.memory[addr], (newVal) => {
+        Simulator.setMemory(addr, newVal);
+        addUILog(`Manually updated Memory[${addr}] to ${newVal}`, "success");
+      });
+    }
   });
 
   /* ── Initial State ─────────────────────────────────────────── */
