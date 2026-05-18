@@ -1,9 +1,3 @@
-/*
- * ============================================================================
- * Project: Pipeline Simulator (Package 1)
- * Author: Omar Abdelbaky
- * ============================================================================
- */
 #include "globals.h"
 
 // I allocate a 2048-word array to represent our processor's main memory.

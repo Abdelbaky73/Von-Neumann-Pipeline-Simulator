@@ -1,9 +1,3 @@
-/*
- * ============================================================================
- * Project: Pipeline Simulator (Package 1)
- * Author: Omar Abdelbaky
- * ============================================================================
- */
 #include <stdint.h>
 #include <stdio.h>
 #include "globals.h"

@@ -1,9 +1,3 @@
-/*
- * ============================================================================
- * Project: Pipeline Simulator (Package 1)
- * Author: Omar Abdelbaky
- * ============================================================================
- */
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
