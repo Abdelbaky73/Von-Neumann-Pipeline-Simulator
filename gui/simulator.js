@@ -49,7 +49,8 @@ const Simulator = (() => {
       branch_taken: 0,
       branch_target: 0,
       mem_read_data: 0,
-      reg_write: 0, mem_read: 0, mem_write: 0, mem_to_reg: 0
+      reg_write: 0, mem_read: 0, mem_write: 0, mem_to_reg: 0,
+      overflow: false
     };
   }
 
@@ -274,22 +275,34 @@ const Simulator = (() => {
       let result = 0;
 
       switch (opcode) {
-        case OP.ADD:
+        case OP.ADD: {
           result = (EX_Stage.val_r1 + val_r2) | 0;
-          addLog(`[EX] ADD: ${EX_Stage.val_r1} + ${val_r2} = ${result}`, 'execute');
+          let a = EX_Stage.val_r1; let b = val_r2;
+          EX_Stage.overflow = ((a > 0 && b > 0 && result < 0) || (a < 0 && b < 0 && result >= 0));
+          addLog(`[EX] ADD: ${a} + ${b} = ${result}`, 'execute');
+          if (EX_Stage.overflow) addLog(`[EX] HAZARD: Overflow detected in ADD! Result = ${result}`, 'hazard');
           break;
-        case OP.SUB:
+        }
+        case OP.SUB: {
           result = (EX_Stage.val_r1 - val_r2) | 0;
-          addLog(`[EX] SUB: ${EX_Stage.val_r1} - ${val_r2} = ${result}`, 'execute');
+          let a = EX_Stage.val_r1; let b = val_r2;
+          EX_Stage.overflow = ((a > 0 && b < 0 && result < 0) || (a < 0 && b > 0 && result >= 0));
+          addLog(`[EX] SUB: ${a} - ${b} = ${result}`, 'execute');
+          if (EX_Stage.overflow) addLog(`[EX] HAZARD: Overflow detected in SUB! Result = ${result}`, 'hazard');
           break;
+        }
         case OP.MULI:
           result = Math.imul(val_r2, imm);
           addLog(`[EX] MULI: ${val_r2} * ${imm} = ${result}`, 'execute');
           break;
-        case OP.ADDI:
+        case OP.ADDI: {
           result = (val_r2 + imm) | 0;
-          addLog(`[EX] ADDI: ${val_r2} + ${imm} = ${result}`, 'execute');
+          let a = val_r2; let b = imm;
+          EX_Stage.overflow = ((a > 0 && b > 0 && result < 0) || (a < 0 && b < 0 && result >= 0));
+          addLog(`[EX] ADDI: ${a} + ${b} = ${result}`, 'execute');
+          if (EX_Stage.overflow) addLog(`[EX] HAZARD: Overflow detected in ADDI! Result = ${result}`, 'hazard');
           break;
+        }
         case OP.ANDI:
           result = val_r2 & imm;
           addLog(`[EX] ANDI: ${val_r2} & ${imm} = ${result}`, 'execute');
@@ -608,10 +621,15 @@ const Simulator = (() => {
 
   function loadProgram(text) {
     const savedRegisters = Array.from(registers);
+    const savedMemory = Array.from(memory);
     reset();
     // Restore user-initialized register values (skip R0, which is hardwired to 0)
     for (let i = 1; i < 32; i++) {
       registers[i] = savedRegisters[i];
+    }
+    // Restore user-initialized memory values
+    for (let i = 0; i < 2048; i++) {
+      memory[i] = savedMemory[i];
     }
     parseProgram(text);
   }

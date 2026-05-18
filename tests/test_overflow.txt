@@ -1,0 +1,21 @@
+# Test Overflow (Signed Arithmetic)
+# We generate large positive numbers using shift
+# R1 = 1073741824 (0x40000000)
+ADDI R1 R0 1
+SLL  R1 R1 30
+
+# R2 = 1073741824 (0x40000000)
+ADDI R2 R0 1
+SLL  R2 R2 30
+
+# ADD two large positive numbers to trigger overflow (Result becomes negative)
+# Expected result: R3 = R1 + R2 = -2147483648 (0x80000000)
+ADD  R1 R2 R3
+
+# Test ADDI overflow
+# R3 is already -2147483648. Adding a negative number will overflow back to positive
+ADDI R4 R3 -5
+
+# Test SUB overflow
+# R3 (-2147483648) - R1 (1073741824) -> overflow. Store in R5.
+SUB  R3 R1 R5

@@ -78,9 +78,6 @@
 
     for (let i = start; i < end; i++) {
       const val = state.memory[i];
-      if (val === 0 && i > state.instruction_count && memSegment === 'instr') continue;
-      if (val === 0 && memSegment === 'data') continue;
-
       const hasVal = val !== 0;
       let decoded = '';
       if (hasVal && memSegment === 'instr') {
@@ -95,36 +92,12 @@
       </div>`;
     }
 
-    if (!html) {
-      html = '<div class="mem-row"><span class="mem-addr" style="color:var(--text-muted);font-family:var(--font-sans)">No non-zero entries</span></div>';
-    }
-
     memoryGrid.innerHTML = html;
   }
 
   // Show all instruction slots initially
   function renderMemoryFull() {
-    const state = Simulator.getState();
-    const start = memSegment === 'instr' ? 0 : 1024;
-    const end = memSegment === 'instr' ? Math.max(start + 12, state.instruction_count) : 1024 + 12;
-    let html = '';
-
-    for (let i = start; i < end; i++) {
-      const val = state.memory[i];
-      const hasVal = val !== 0;
-      let decoded = '';
-      if (hasVal && memSegment === 'instr' && i < state.instruction_count) {
-        decoded = state.instructionTexts[i] || Simulator.opName((val >>> 28) & 0xF);
-      }
-
-      html += `<div class="mem-row${hasVal ? ' has-value' : ''}">
-        <span class="mem-addr">[${i}]</span>
-        <span class="mem-decoded">${decoded}</span>
-        <span class="mem-val">${hasVal ? '0x' + (val >>> 0).toString(16).padStart(8, '0') : '0x00000000'}</span>
-      </div>`;
-    }
-
-    memoryGrid.innerHTML = html;
+    renderMemory();
   }
 
   $('#memSegInstr').addEventListener('click', () => {
@@ -215,9 +188,10 @@
 
     updateStage('EX', state.EX, {
       'ex-op':     state.EX.is_active ? Simulator.opName(state.EX.opcode) : '—',
-      'ex-alu':    state.EX.is_active ? `${state.EX.alu_result}` : '—',
-      'ex-branch': state.EX.is_active ? (state.EX.branch_taken ? `→ ${state.EX.branch_target}` : 'No') : '—',
       'ex-cycle':  state.EX.is_active ? `${state.EX.cycles_remaining}/2` : '—',
+      'ex-alu':    state.EX.is_active ? `${state.EX.alu_result}` : '—',
+      'ex-overflow': state.EX.is_active ? (state.EX.overflow ? 'YES' : 'No') : '—',
+      'ex-branch': state.EX.is_active ? (state.EX.branch_taken ? `→ ${state.EX.branch_target}` : 'No') : '—',
     }, state.instructionTexts);
 
     updateStage('MEM', state.MEM, {
