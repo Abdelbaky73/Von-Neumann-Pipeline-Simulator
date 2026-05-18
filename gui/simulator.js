@@ -465,10 +465,22 @@ const Simulator = (() => {
     return false;
   }
 
+  function pipelineDrained() {
+    return !IF_Stage.is_active && !ID_Stage.is_active &&
+           !EX_Stage.is_active && !MEM_Stage.is_active && !WB_Stage.is_active;
+  }
+
+  /* Snapshot of IF for UI display (IF is transient — fetched & transferred in same cycle) */
   let IF_Snapshot = emptyCtx();
 
   function step() {
     if (program_done) return false;
+
+    if (fetch_done && pipelineDrained()) {
+      program_done = true;
+      addLog(`Simulation complete in ${clock_cycle} cycles.`, 'info');
+      return false;
+    }
 
     clock_cycle++;
     IF_Snapshot = emptyCtx(); 
@@ -480,14 +492,7 @@ const Simulator = (() => {
     cycleStages.WB  = emptyCtx();
     addLog(`━━━ Cycle ${clock_cycle} ━━━`, 'cycle');
 
-    if (fetch_done &&
-        !IF_Stage.is_active && !ID_Stage.is_active &&
-        !EX_Stage.is_active && !MEM_Stage.is_active && !WB_Stage.is_active) {
-      program_done = true;
-      addLog(`Simulation complete in ${clock_cycle - 1} cycles.`, 'info');
-      return false;
-    }
-
+    /* 1. WRITE BACK */
     if (WB_Stage.is_active) {
 
       if (WB_Stage.branch_taken) {
@@ -560,6 +565,12 @@ const Simulator = (() => {
     }
 
     registers[0] = 0;
+
+    if (fetch_done && pipelineDrained()) {
+      program_done = true;
+      addLog(`Simulation complete in ${clock_cycle} cycles.`, 'info');
+      return false;
+    }
 
     return true;
   }

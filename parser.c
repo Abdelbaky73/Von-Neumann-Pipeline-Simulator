@@ -43,7 +43,9 @@ static int32_t encode(int op, int r1, int r2, int r3, int shamt, int32_t imm, in
 
 static char *trim(char *s) {
     while (*s && isspace((unsigned char)*s)) s++;
-    char *end = s + strlen(s) - 1;
+    size_t len = strlen(s);
+    if (len == 0) return s;
+    char *end = s + len - 1;
     while (end > s && isspace((unsigned char)*end)) *end-- = '\0';
     return s;
 }
