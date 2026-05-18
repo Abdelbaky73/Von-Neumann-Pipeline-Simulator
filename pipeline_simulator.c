@@ -48,8 +48,10 @@ int main(int argc, char *argv[]) {
     printf("  %d instructions loaded\n", num_instructions);
     printf("========================================\n\n");
 
+    // This is my main simulation loop. It represents the processor clock ticks.
     while (1) {
 
+        // Stop condition: I check if all instructions are fetched AND my pipeline is completely drained.
         if (program_done && !IF_Stage.is_active && !ID_Stage.is_active &&
             !EX_Stage.is_active && !MEM_Stage.is_active && !WB_Stage.is_active) {
             break;
@@ -70,15 +72,20 @@ int main(int argc, char *argv[]) {
 
         printf("\n--- Cycle %d ---\n", clock_cycle);
 
+        // I process pipeline stages in REVERSE order (WB -> MEM -> EX -> ID -> IF)
+        // This is crucial to prevent overwriting the pipeline registers before they transfer!
         if (WB_Stage.is_active) {
             cycle_WB = WB_Stage;
 
+            // HAZARD HANDLING: Delayed flush matching the TA's X+3 timeline.
+            // The branch_taken flag rides the baton all the way to WB.
+            // If the branch was taken, I flush the wrong instructions currently in EX and ID.
             if (WB_Stage.branch_taken) {
                 PC = WB_Stage.branch_target; 
                 program_done = (PC < 0 || PC >= instruction_count);
                 printf("  [CTRL] Branch/jump resolved: PC = %d, flushing EX and ID\n", PC);
-                memset(&EX_Stage, 0, sizeof(InstructionContext)); 
-                memset(&ID_Stage, 0, sizeof(InstructionContext)); 
+                memset(&EX_Stage, 0, sizeof(InstructionContext)); // Flush EX
+                memset(&ID_Stage, 0, sizeof(InstructionContext)); // Flush ID
             }
 
             WriteBack();
@@ -93,9 +100,12 @@ int main(int argc, char *argv[]) {
             memset(&MEM_Stage, 0, sizeof(InstructionContext));
         }
 
+        // 3. EXECUTE (Takes 2 cycles)
         if (EX_Stage.is_active) {
             EX_Stage.cycles_remaining++;
 
+            // I call Execute() twice, but the inner ALU/Branch functions ensure
+            // computation only happens on the first cycle.
             Execute();
             cycle_EX = EX_Stage;
 
