@@ -376,7 +376,8 @@
       return;
     }
 
-    const speed = parseInt($('#speedSlider').value, 10);
+    const sliderVal = parseInt($('#speedSlider').value, 10);
+    const speed = 1550 - sliderVal;
     setRunButtonState(true);
     runTimer = setInterval(() => {
       const running = Simulator.step();
