@@ -19,6 +19,7 @@ const Simulator = (() => {
   const OPCODE_NAMES = ['ADD','SUB','MULI','ADDI','BNE','ANDI','XORI','J','SLL','SRL','LW','SW'];
 
   const FORMAT_R = 0, FORMAT_I = 1, FORMAT_J = 2;
+  const DATA_START = 1024, DATA_END = 2047;
 
   function getFormat(opcode) {
     switch (opcode) {
@@ -60,6 +61,7 @@ const Simulator = (() => {
   let PC = 0;
   let clock_cycle = 0;
   let instruction_count = 0;
+  let fetch_done = false;
   let program_done = false;
   let log = [];
 
@@ -183,7 +185,7 @@ const Simulator = (() => {
   /* ── Fetch ────────────────────────────────────────────────── */
   function Fetch() {
     if (PC >= instruction_count) {
-      PC = 1024;
+      fetch_done = true;
       IF_Stage.is_active = 0;
       return;
     }
@@ -198,6 +200,7 @@ const Simulator = (() => {
     }
 
     PC++;
+    if (PC >= instruction_count) fetch_done = true;
   }
 
   /* ── Decode (mirrors pipeline_simulator.c Decode()) ───────── */
@@ -378,22 +381,23 @@ const Simulator = (() => {
     if (MEM_Stage.mem_read) {
       // LW: read from memory[R2 + IMM]
       const addr = (MEM_Stage.val_r2 + MEM_Stage.imm) | 0;
-      if (addr >= 0 && addr < 2048) {
+      if (addr >= DATA_START && addr <= DATA_END) {
         MEM_Stage.mem_read_data = memory[addr];
         addLog(`[MEM] LW: Read memory[${addr}] = ${memory[addr]}`, 'memory');
       } else {
-        addLog(`[MEM] LW: Address ${addr} out of bounds!`, 'hazard');
+        addLog(`[MEM] LW: Address ${addr} outside data memory [${DATA_START}..${DATA_END}]`, 'hazard');
+        MEM_Stage.mem_read_data = 0;
       }
     }
 
     if (MEM_Stage.mem_write) {
       // SW: write val_r1 to memory[R2 + IMM]
       const addr = (MEM_Stage.val_r2 + MEM_Stage.imm) | 0;
-      if (addr >= 0 && addr < 2048) {
+      if (addr >= DATA_START && addr <= DATA_END) {
         memory[addr] = MEM_Stage.val_r1;
         addLog(`[MEM] SW: memory[${addr}] = ${MEM_Stage.val_r1}`, 'memory');
       } else {
-        addLog(`[MEM] SW: Address ${addr} out of bounds!`, 'hazard');
+        addLog(`[MEM] SW: Address ${addr} outside data memory [${DATA_START}..${DATA_END}]. Write ignored.`, 'hazard');
       }
     }
 
@@ -510,7 +514,7 @@ const Simulator = (() => {
     addLog(`━━━ Cycle ${clock_cycle} ━━━`, 'cycle');
 
     // Check termination
-    if (PC >= instruction_count &&
+    if (fetch_done &&
         !IF_Stage.is_active && !ID_Stage.is_active &&
         !EX_Stage.is_active && !MEM_Stage.is_active && !WB_Stage.is_active) {
       program_done = true;
@@ -523,6 +527,7 @@ const Simulator = (() => {
       // Hazard handling: flush on branch taken
       if (WB_Stage.branch_taken) {
         PC = WB_Stage.branch_target;
+        fetch_done = (PC < 0 || PC >= instruction_count);
         addLog(`[HAZARD] Branch taken! Flushing EX and ID. PC -> ${PC}`, 'hazard');
 
         // Mark flushed in timeline
@@ -582,7 +587,8 @@ const Simulator = (() => {
     }
 
     // 5. FETCH (odd cycles only, not during a stall, not if ID is still occupied)
-    if (!stalled && !ID_Stage.is_active && clock_cycle % 2 !== 0 && PC >= 0 && PC < instruction_count) {
+    if (!stalled && !ID_Stage.is_active && clock_cycle % 2 !== 0 &&
+        !fetch_done && PC >= 0 && PC < instruction_count) {
       IF_Stage.is_active = 1;
       Fetch();
       if (IF_Stage.is_active) {
@@ -606,6 +612,7 @@ const Simulator = (() => {
     PC = 0;
     clock_cycle = 0;
     instruction_count = 0;
+    fetch_done = false;
     program_done = false;
     log = [];
     IF_Stage = emptyCtx();

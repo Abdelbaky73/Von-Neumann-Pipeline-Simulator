@@ -12,17 +12,23 @@
 // ==========================================
 // 3. STAGE FUNCTION PROTOTYPES (For the rest of the team)
 // ==========================================
-void Fetch();
-void Decode();
-void Execute();
+void Fetch(void);
+void Decode(void);
+void Execute(void);
 void execute_alu(void);    // Implemented in alu.c
 void execute_branch(void); // Implemented in branch.c
-void MemoryAccess();
-void WriteBack();
-void PrintCycleState();
-void PrintFinalState();
-int  check_load_use_hazard();
+void MemoryAccess(void);
+void WriteBack(void);
+void PrintCycleState(InstructionContext if_stage,
+                     InstructionContext id_stage,
+                     InstructionContext ex_stage,
+                     InstructionContext mem_stage,
+                     InstructionContext wb_stage);
+void PrintFinalState(void);
+int  check_load_use_hazard(void);
 int32_t forward_value(int reg_idx, int32_t default_val);
+
+#define MAX_SIMULATION_CYCLES 1000000
 
 // ==========================================
 // 4. THE MAIN CLOCK ENGINE
@@ -35,6 +41,8 @@ int main(int argc, char *argv[]) {
     memset(memory, 0, sizeof(memory));
     memset(registers, 0, sizeof(registers));
     PC = 0;
+    clock_cycle = 1;
+    program_done = 0;
 
     // Role 2: Parse assembly file and load into instruction memory
     int num_instructions = parse_program(filename);
@@ -42,6 +50,7 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Failed to parse program.\n");
         return 1;
     }
+    program_done = (num_instructions == 0);
     printf("\n========================================\n");
     printf("  Pipeline Simulation Starting\n");
     printf("  %d instructions loaded\n", num_instructions);
@@ -49,11 +58,26 @@ int main(int argc, char *argv[]) {
     
     // The processor runs until all pipeline stages are empty AND we are out of instructions
     while (1) {
-        // Stop condition: If PC is out of instruction memory bounds and pipeline is empty
-        if (PC >= 1024 && !IF_Stage.is_active && !ID_Stage.is_active && 
+        // Stop condition: no more instructions to fetch and the pipeline is drained.
+        if (program_done && !IF_Stage.is_active && !ID_Stage.is_active &&
             !EX_Stage.is_active && !MEM_Stage.is_active && !WB_Stage.is_active) {
-            break; 
+            break;
         }
+
+        if (clock_cycle > MAX_SIMULATION_CYCLES) {
+            fprintf(stderr,
+                    "[SIM] ERROR: exceeded %d cycles. Possible non-terminating program.\n",
+                    MAX_SIMULATION_CYCLES);
+            break;
+        }
+
+        InstructionContext cycle_IF  = empty_context();
+        InstructionContext cycle_ID  = empty_context();
+        InstructionContext cycle_EX  = empty_context();
+        InstructionContext cycle_MEM = empty_context();
+        InstructionContext cycle_WB  = empty_context();
+
+        printf("\n--- Cycle %d ---\n", clock_cycle);
 
         // ----------------------------------------------------
         // PROCESS STAGES (Reverse order to prevent overwriting)
@@ -61,6 +85,7 @@ int main(int argc, char *argv[]) {
         
         // 1. WRITE BACK (Takes 1 cycle, runs on Odd cycles usually)
         if (WB_Stage.is_active) {
+            cycle_WB = WB_Stage;
             
             // HAZARD HANDLING: Delayed flush matching the TA's X+3 timeline.
             // The branch_taken flag rides the baton through EX -> MEM -> WB.
@@ -68,6 +93,8 @@ int main(int argc, char *argv[]) {
             // populated EX and ID, exactly as the document's trace shows.
             if (WB_Stage.branch_taken) {
                 PC = WB_Stage.branch_target; // Update PC for the new fetch below
+                program_done = (PC < 0 || PC >= instruction_count);
+                printf("  [CTRL] Branch/jump resolved: PC = %d, flushing EX and ID\n", PC);
                 memset(&EX_Stage, 0, sizeof(InstructionContext)); // Drop instruction in EX
                 memset(&ID_Stage, 0, sizeof(InstructionContext)); // Drop instruction in ID
             }
@@ -80,6 +107,7 @@ int main(int argc, char *argv[]) {
         // 2. MEMORY (Takes 1 cycle, runs on Even cycles)
         if (MEM_Stage.is_active) {
             MemoryAccess();
+            cycle_MEM = MEM_Stage;
             WB_Stage = MEM_Stage; // Direct transfer to WB
             memset(&MEM_Stage, 0, sizeof(InstructionContext));
         }
@@ -90,6 +118,7 @@ int main(int argc, char *argv[]) {
             
             // Execute() is called twice, ensure no duplicate state changes inside it!
             Execute();
+            cycle_EX = EX_Stage;
             
             // Only pass to MEM if it has finished its 2nd cycle
             if (EX_Stage.cycles_remaining == 2) {
@@ -103,9 +132,11 @@ int main(int argc, char *argv[]) {
         if (ID_Stage.is_active) {
             if (ID_Stage.cycles_remaining == 0 && check_load_use_hazard()) {
                 printf("  [STALL] Load-use hazard — pipeline stalled\n");
+                cycle_ID = ID_Stage;
             } else {
                 ID_Stage.cycles_remaining++;
                 Decode();
+                cycle_ID = ID_Stage;
                 if (ID_Stage.cycles_remaining == 2) {
                     EX_Stage = ID_Stage;
                     EX_Stage.cycles_remaining = 0;
@@ -116,10 +147,12 @@ int main(int argc, char *argv[]) {
 
         // 5. FETCH (Runs only on ODD clock cycles, NOT during a stall, NOT if ID is occupied)
         int stalled = (ID_Stage.is_active && ID_Stage.cycles_remaining == 0);
-        if (!stalled && !ID_Stage.is_active && clock_cycle % 2 != 0 && PC >= 0 && PC < 1024) {
+        if (!stalled && !ID_Stage.is_active && clock_cycle % 2 != 0 &&
+            !program_done && PC >= INSTR_START && PC <= INSTR_END) {
             IF_Stage.is_active = 1;
             Fetch();
             if (IF_Stage.is_active) {
+                cycle_IF = IF_Stage;
                 ID_Stage = IF_Stage; // Direct transfer to ID
                 memset(&IF_Stage, 0, sizeof(InstructionContext));
             }
@@ -129,12 +162,9 @@ int main(int argc, char *argv[]) {
         registers[0] = 0;
 
         // Print outputs for grading
-        PrintCycleState();
+        PrintCycleState(cycle_IF, cycle_ID, cycle_EX, cycle_MEM, cycle_WB);
 
         clock_cycle++;
-        
-        // Safety break to prevent infinite loop
-        if(clock_cycle > 500) break; 
     }
 
     printf("\n========================================\n");
@@ -192,7 +222,7 @@ static void get_source_regs(int32_t raw, int *src1, int *src2) {
 }
 
 /* Only stall for load-use: LW in EX or MEM hasn't loaded data yet */
-int check_load_use_hazard() {
+int check_load_use_hazard(void) {
     if (!ID_Stage.is_active) return 0;
     int src1, src2;
     get_source_regs(ID_Stage.raw_instruction, &src1, &src2);
@@ -213,21 +243,30 @@ int check_load_use_hazard() {
 // ==========================================
 // STAGE IMPLEMENTATIONS
 // ==========================================
-void Fetch() {
+void Fetch(void) {
     // Use instruction_count (set by parser) instead of checking for zero.
     // This avoids misinterpreting ADD R0 R0 R0 (encoded as 0x00000000) as end-of-program.
     if (PC >= instruction_count) {
-        PC = 1024; // Trigger end condition
+        program_done = 1;
         IF_Stage.is_active = 0; // Don't pass an empty instruction down
+        return;
+    }
+    if (PC < INSTR_START || PC > INSTR_END) {
+        printf("  [IF] ERROR: PC %d out of instruction memory bounds\n", PC);
+        program_done = 1;
+        IF_Stage.is_active = 0;
         return;
     }
     IF_Stage.instruction_address = PC;
     IF_Stage.raw_instruction = memory[PC];
     printf("  [IF] Fetched instruction 0x%08X at PC %d\n", IF_Stage.raw_instruction, PC);
     PC++; // Increment PC
+    if (PC >= instruction_count) {
+        program_done = 1;
+    }
 }
 
-void Decode() { 
+void Decode(void) {
     if (ID_Stage.cycles_remaining == 1) {
         int32_t inst = ID_Stage.raw_instruction;
         
@@ -301,12 +340,12 @@ void Decode() {
     }
 }
 
-void Execute() {
+void Execute(void) {
     execute_alu();     // ALU logic lives in alu.c
     execute_branch();  // Branch/Jump logic lives in branch.c
 }
 
-void MemoryAccess() {
+void MemoryAccess(void) {
     if (!MEM_Stage.is_active) return;
 
     if (MEM_Stage.mem_read) {
@@ -320,14 +359,13 @@ void MemoryAccess() {
          */
         int32_t effective_addr = MEM_Stage.val_r2 + MEM_Stage.imm;
 
-        if (effective_addr >= 0 && effective_addr < 2048) {
+        if (effective_addr >= DATA_START && effective_addr <= DATA_END) {
             MEM_Stage.mem_read_data = memory[effective_addr];
-            if (effective_addr < DATA_START)
-                printf("  [MEM] LW WARNING: Reading from instruction segment [%d]\n", effective_addr);
             printf("  [MEM] LW: Read memory[%d] = %d\n",
                    effective_addr, MEM_Stage.mem_read_data);
         } else {
-            printf("  [MEM] LW: ERROR - Address %d out of bounds!\n", effective_addr);
+            printf("  [MEM] LW: ERROR - Address %d outside data memory [%d..%d]\n",
+                   effective_addr, DATA_START, DATA_END);
             MEM_Stage.mem_read_data = 0;
         }
     }
@@ -343,14 +381,13 @@ void MemoryAccess() {
          */
         int32_t effective_addr = MEM_Stage.val_r2 + MEM_Stage.imm;
 
-        if (effective_addr >= 0 && effective_addr < 2048) {
-            if (effective_addr < DATA_START)
-                printf("  [MEM] SW WARNING: Writing to instruction segment [%d]\n", effective_addr);
+        if (effective_addr >= DATA_START && effective_addr <= DATA_END) {
             memory[effective_addr] = MEM_Stage.val_r1;
             printf("  [MEM] SW: memory[%d] = %d\n",
                    effective_addr, MEM_Stage.val_r1);
         } else {
-            printf("  [MEM] SW: ERROR - Address %d out of bounds!\n", effective_addr);
+            printf("  [MEM] SW: ERROR - Address %d outside data memory [%d..%d]. Write ignored.\n",
+                   effective_addr, DATA_START, DATA_END);
         }
     }
     else {
@@ -360,7 +397,7 @@ void MemoryAccess() {
     }
 }
 
-void WriteBack() {
+void WriteBack(void) {
     if (!WB_Stage.is_active) return;
 
     if (WB_Stage.reg_write) {
@@ -401,25 +438,83 @@ void WriteBack() {
  *   c) Register updates
  *   d) Memory updates
  * ========================================== */
-void PrintCycleState() {
-    printf("\n--- Cycle %d ---\n", clock_cycle);
+static int raw_opcode(const InstructionContext *ctx) {
+    return (ctx->raw_instruction >> 28) & 0xF;
+}
 
-    /* Pipeline overview */
-    printf("  Pipeline: ");
-    if (IF_Stage.is_active)
-        printf("[IF: PC=%d] ", IF_Stage.instruction_address);
-    if (ID_Stage.is_active)
-        printf("[ID: PC=%d Cyc=%d/2] ", ID_Stage.instruction_address, ID_Stage.cycles_remaining);
-    if (EX_Stage.is_active)
-        printf("[EX: PC=%d Cyc=%d/2] ", EX_Stage.instruction_address, EX_Stage.cycles_remaining);
-    if (MEM_Stage.is_active)
-        printf("[MEM: PC=%d] ", MEM_Stage.instruction_address);
-    if (WB_Stage.is_active)
-        printf("[WB: PC=%d] ", WB_Stage.instruction_address);
-    if (!IF_Stage.is_active && !ID_Stage.is_active && !EX_Stage.is_active &&
-        !MEM_Stage.is_active && !WB_Stage.is_active)
-        printf("(all stages empty)");
-    printf("\n");
+static int32_t effective_address(const InstructionContext *ctx) {
+    return ctx->val_r2 + ctx->imm;
+}
+
+static int32_t wb_value(const InstructionContext *ctx) {
+    return ctx->mem_to_reg ? ctx->mem_read_data : ctx->alu_result;
+}
+
+static void PrintStageDetail(const char *stage_name, InstructionContext ctx) {
+    if (!ctx.is_active) {
+        printf("  %-3s: empty\n", stage_name);
+        return;
+    }
+
+    int opcode = ctx.opcode;
+    if (strcmp(stage_name, "IF") == 0 || opcode < 0 || opcode >= NUM_OPCODES) {
+        opcode = raw_opcode(&ctx);
+    }
+
+    printf("  %-3s: PC=%d  Instr=%s  Raw=0x%08X\n",
+           stage_name, ctx.instruction_address, opcode_to_string(opcode),
+           (unsigned)ctx.raw_instruction);
+
+    if (strcmp(stage_name, "IF") == 0) {
+        printf("       Input: PC=%d  Output: raw instruction, PC next=%d\n",
+               ctx.instruction_address, ctx.instruction_address + 1);
+    } else if (strcmp(stage_name, "ID") == 0) {
+        printf("       Input: raw=0x%08X  Output: op=%d r1=R%d r2=R%d r3=R%d shamt=%d imm=%d addr=%d\n",
+               (unsigned)ctx.raw_instruction, ctx.opcode, ctx.r1, ctx.r2,
+               ctx.r3, ctx.shamt, ctx.imm, ctx.address);
+        printf("       Register values: R%d=%d R%d=%d R%d=%d  Cycle=%d/2\n",
+               ctx.r1, ctx.val_r1, ctx.r2, ctx.val_r2, ctx.r3, ctx.val_r3,
+               ctx.cycles_remaining);
+    } else if (strcmp(stage_name, "EX") == 0) {
+        printf("       Input: val_r1=%d val_r2=%d val_r3=%d imm=%d shamt=%d  Cycle=%d/2\n",
+               ctx.val_r1, ctx.val_r2, ctx.val_r3, ctx.imm, ctx.shamt,
+               ctx.cycles_remaining);
+        printf("       Output: alu_result=%d branch_taken=%d branch_target=%d\n",
+               ctx.alu_result, ctx.branch_taken, ctx.branch_target);
+    } else if (strcmp(stage_name, "MEM") == 0) {
+        if (ctx.mem_read) {
+            printf("       Input: address=R%d(%d)+imm(%d)=%d  Output: read_data=%d\n",
+                   ctx.r2, ctx.val_r2, ctx.imm, effective_address(&ctx),
+                   ctx.mem_read_data);
+        } else if (ctx.mem_write) {
+            printf("       Input: address=R%d(%d)+imm(%d)=%d data=R%d(%d)  Output: memory update if valid\n",
+                   ctx.r2, ctx.val_r2, ctx.imm, effective_address(&ctx),
+                   ctx.r1, ctx.val_r1);
+        } else {
+            printf("       Input: no memory operands  Output: pass-through\n");
+        }
+    } else if (strcmp(stage_name, "WB") == 0) {
+        if (ctx.reg_write) {
+            printf("       Input: dest=R%d value=%d  Output: register update%s\n",
+                   ctx.dest_reg, wb_value(&ctx),
+                   ctx.dest_reg == ZERO_REG ? " discarded for R0" : "");
+        } else {
+            printf("       Input: no write-back value  Output: no register update\n");
+        }
+    }
+}
+
+void PrintCycleState(InstructionContext if_stage,
+                     InstructionContext id_stage,
+                     InstructionContext ex_stage,
+                     InstructionContext mem_stage,
+                     InstructionContext wb_stage) {
+    printf("  Stage details:\n");
+    PrintStageDetail("IF", if_stage);
+    PrintStageDetail("ID", id_stage);
+    PrintStageDetail("EX", ex_stage);
+    PrintStageDetail("MEM", mem_stage);
+    PrintStageDetail("WB", wb_stage);
 
     /* PC value */
     printf("  PC = %d\n", PC);
@@ -443,7 +538,7 @@ void PrintCycleState() {
  *   d) Content of all registers after last cycle
  *   e) Full content of memory
  * ========================================== */
-void PrintFinalState() {
+void PrintFinalState(void) {
     printf("\n========================================\n");
     printf("  Final Register State\n");
     printf("========================================\n");
@@ -453,21 +548,17 @@ void PrintFinalState() {
     printf("  PC  = %d\n", PC);
 
     printf("\n========================================\n");
-    printf("  Instruction Memory (non-zero)\n");
+    printf("  Instruction Memory (full 0-1023)\n");
     printf("========================================\n");
     for (int i = 0; i < 1024; i++) {
-        if (memory[i] != 0) {
-            printf("  [%4d] = 0x%08X  (%d)\n", i, (unsigned)memory[i], memory[i]);
-        }
+        printf("  [%4d] = 0x%08X  (%d)\n", i, (unsigned)memory[i], memory[i]);
     }
 
     printf("\n========================================\n");
-    printf("  Data Memory (non-zero)\n");
+    printf("  Data Memory (full 1024-2047)\n");
     printf("========================================\n");
     for (int i = 1024; i < 2048; i++) {
-        if (memory[i] != 0) {
-            printf("  [%4d] = %d\n", i, memory[i]);
-        }
+        printf("  [%4d] = %d\n", i, memory[i]);
     }
     printf("\n");
 }

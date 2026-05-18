@@ -1,9 +1,13 @@
 #include "globals.h"
 #include "parser.h"
 
+#ifdef PARSER_TEST_MAIN
+
 /* ============================================================
  *  Temporary main() — tests the parser and verifies encoding.
- *  Will be replaced with the full pipeline loop later.
+ *  Build with -DPARSER_TEST_MAIN when this standalone parser
+ *  diagnostic is needed. The real simulator entry point lives in
+ *  pipeline_simulator.c.
  * ============================================================ */
 
 /* Print a 32-bit value in binary for visual verification */
@@ -85,3 +89,5 @@ int main(int argc, char *argv[]) {
     printf("Parser test complete. %d instructions in memory.\n", count);
     return 0;
 }
+
+#endif /* PARSER_TEST_MAIN */

@@ -28,6 +28,8 @@ static int tests_passed = 0;
 static int tests_failed = 0;
 static int total_checks = 0;
 
+#define MAX_TEST_CYCLES 1000000
+
 /* ---- Minimal assertion helper ---- */
 static void check(const char *test_name, const char *desc, int condition) {
     total_checks++;
@@ -50,12 +52,6 @@ static void check_mem(const char *test_name, int addr, int32_t expected) {
     char desc[128];
     sprintf(desc, "memory[%d] == %d (got %d)", addr, expected, memory[addr]);
     check(test_name, desc, memory[addr] == expected);
-}
-
-static void check_pc_ge(const char *test_name, int32_t min_val) {
-    char desc[128];
-    sprintf(desc, "PC >= %d (got %d)", min_val, PC);
-    check(test_name, desc, PC >= min_val);
 }
 
 /* ---- Hazard detection (from pipeline_simulator.c) ---- */
@@ -99,13 +95,14 @@ int check_data_hazard(void) {
 /* ---- Pipeline stages (from pipeline_simulator.c) ---- */
 void Fetch(void) {
     if (PC >= instruction_count) {
-        PC = 1024;
+        program_done = 1;
         IF_Stage.is_active = 0;
         return;
     }
     IF_Stage.instruction_address = PC;
     IF_Stage.raw_instruction = memory[PC];
     PC++;
+    if (PC >= instruction_count) program_done = 1;
 }
 
 void Decode(void) {
@@ -149,11 +146,11 @@ void MemoryAccess(void) {
     if (!MEM_Stage.is_active) return;
     if (MEM_Stage.mem_read) {
         int32_t ea = MEM_Stage.val_r2 + MEM_Stage.imm;
-        if (ea >= 0 && ea < 2048) MEM_Stage.mem_read_data = memory[ea];
+        if (ea >= DATA_START && ea <= DATA_END) MEM_Stage.mem_read_data = memory[ea];
         else MEM_Stage.mem_read_data = 0;
     } else if (MEM_Stage.mem_write) {
         int32_t ea = MEM_Stage.val_r2 + MEM_Stage.imm;
-        if (ea >= 0 && ea < 2048) memory[ea] = MEM_Stage.val_r1;
+        if (ea >= DATA_START && ea <= DATA_END) memory[ea] = MEM_Stage.val_r1;
     }
 }
 
@@ -185,15 +182,21 @@ static void run_simulation(const char *filename) {
         printf("  ERROR: Failed to parse %s\n", filename);
         return;
     }
+    program_done = (num == 0);
 
     while (1) {
-        if (PC >= 1024 && !IF_Stage.is_active && !ID_Stage.is_active &&
+        if (program_done && !IF_Stage.is_active && !ID_Stage.is_active &&
             !EX_Stage.is_active && !MEM_Stage.is_active && !WB_Stage.is_active)
             break;
+        if (clock_cycle > MAX_TEST_CYCLES) {
+            printf("  ERROR: exceeded max test cycles\n");
+            break;
+        }
 
         if (WB_Stage.is_active) {
             if (WB_Stage.branch_taken) {
                 PC = WB_Stage.branch_target;
+                program_done = (PC < 0 || PC >= instruction_count);
                 memset(&EX_Stage, 0, sizeof(InstructionContext));
                 memset(&ID_Stage, 0, sizeof(InstructionContext));
             }
@@ -228,7 +231,8 @@ static void run_simulation(const char *filename) {
             }
         }
         int stalled = (ID_Stage.is_active && ID_Stage.cycles_remaining == 0);
-        if (!stalled && !ID_Stage.is_active && clock_cycle % 2 != 0 && PC >= 0 && PC < 1024) {
+        if (!stalled && !ID_Stage.is_active && clock_cycle % 2 != 0 &&
+            !program_done && PC >= 0 && PC < 1024) {
             IF_Stage.is_active = 1;
             Fetch();
             if (IF_Stage.is_active) {
@@ -238,7 +242,6 @@ static void run_simulation(const char *filename) {
         }
         registers[0] = 0;
         clock_cycle++;
-        if (clock_cycle > 500) break;
     }
 }
 
@@ -310,9 +313,8 @@ static void test4_bne_taken(void) {
     check_reg(name, 1, 5);
     check_reg(name, 2, 10);
     check_reg(name, 5, 77);
-    /* R3 and R4 should NOT be set (flushed) */
-    printf("    [INFO] R3=%d (expect 0 if flushed), R4=%d (expect 0 if flushed)\n",
-           registers[3], registers[4]);
+    check_reg(name, 3, 0);    /* flushed */
+    check_reg(name, 4, 0);    /* flushed */
 }
 
 static void test5_bne_not_taken(void) {
@@ -341,8 +343,8 @@ static void test6_jump(void) {
     run_simulation("tests/test6_jump.txt");
     check_reg(name, 1, 10);
     check_reg(name, 4, 77);
-    printf("    [INFO] R2=%d (expect 0 if flushed), R3=%d (expect 0 if flushed)\n",
-           registers[2], registers[3]);
+    check_reg(name, 2, 0);    /* flushed */
+    check_reg(name, 3, 0);    /* flushed */
 }
 
 static void test7_r0_protection(void) {
@@ -395,8 +397,49 @@ static void test10_cycle_count(void) {
     check(name, "Simulation terminated (clock < 500)", clock_cycle < 500);
 }
 
+static void test11_data_bounds(void) {
+    const char *name = "TEST11_DATA_BOUNDS";
+    const char *path = "/tmp/package1_invalid_mem_test.txt";
+    FILE *fp = fopen(path, "w");
+    if (!fp) {
+        check(name, "create invalid-memory temp program", 0);
+        return;
+    }
+    fprintf(fp, "ADDI R1 R0 123\nSW R1 R0 0\nLW R2 R0 0\n");
+    fclose(fp);
+
+    printf("\n=== %s: LW/SW reject instruction segment ===\n", name);
+    run_simulation(path);
+    check_reg(name, 1, 123);
+    check_reg(name, 2, 0);
+    check(name, "instruction memory[0] was not overwritten with data", memory[0] != 123);
+}
+
+static void test12_long_program(void) {
+    const char *name = "TEST12_LONG";
+    const char *path = "/tmp/package1_long_260_test.txt";
+    FILE *fp = fopen(path, "w");
+    if (!fp) {
+        check(name, "create long temp program", 0);
+        return;
+    }
+    for (int i = 0; i < 260; i++) {
+        fprintf(fp, "ADDI R1 R0 %d\n", i);
+    }
+    fclose(fp);
+
+    printf("\n=== %s: 260 instructions exceed old 500-cycle guard ===\n", name);
+    run_simulation(path);
+    check_reg(name, 1, 259);
+    check(name, "PC ends at next instruction address 260", PC == 260);
+    check(name, "completed expected 525 cycles", clock_cycle - 1 == 525);
+}
+
 /* ============================================================ */
 int main(int argc, char *argv[]) {
+    (void)argc;
+    (void)argv;
+
     printf("================================================================\n");
     printf("  Package 1 — Comprehensive Automated Test Suite\n");
     printf("  Spicy Von Neumann Fillet with extra shifts\n");
@@ -412,6 +455,8 @@ int main(int argc, char *argv[]) {
     test8_negative_imm();
     test9_hazard_stall();
     test10_cycle_count();
+    test11_data_bounds();
+    test12_long_program();
 
     printf("\n================================================================\n");
     printf("  RESULTS: %d/%d checks passed, %d failed\n",
