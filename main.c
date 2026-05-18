@@ -1,16 +1,14 @@
+/*
+ * ============================================================================
+ * Project: Pipeline Simulator (Package 1)
+ * Author: Omar Abdelbaky
+ * ============================================================================
+ */
 #include "globals.h"
 #include "parser.h"
 
 #ifdef PARSER_TEST_MAIN
 
-/* ============================================================
- *  Temporary main() — tests the parser and verifies encoding.
- *  Build with -DPARSER_TEST_MAIN when this standalone parser
- *  diagnostic is needed. The real simulator entry point lives in
- *  pipeline_simulator.c.
- * ============================================================ */
-
-/* Print a 32-bit value in binary for visual verification */
 static void print_binary(int32_t val) {
     for (int i = 31; i >= 0; i--) {
         printf("%d", (val >> i) & 1);
@@ -19,7 +17,6 @@ static void print_binary(int32_t val) {
     }
 }
 
-/* Decode and display an instruction from memory to verify correctness */
 static void verify_instruction(int addr) {
     int32_t raw = memory[addr];
     int opcode = (raw >> 28) & 0xF;
@@ -43,7 +40,7 @@ static void verify_instruction(int addr) {
         int r1 = (raw >> 23) & 0x1F;
         int r2 = (raw >> 18) & 0x1F;
         int32_t imm = raw & 0x3FFFF;
-        /* Sign-extend 18-bit immediate */
+
         if (imm & 0x20000) imm |= 0xFFFC0000;
         printf("I-type  R1=R%d  R2=R%d  IMM=%d\n", r1, r2, imm);
         break;
@@ -62,7 +59,6 @@ int main(int argc, char *argv[]) {
     const char *filename = "program.txt";
     if (argc > 1) filename = argv[1];
 
-    /* Clear hardware state */
     memset(memory, 0, sizeof(memory));
     memset(registers, 0, sizeof(registers));
     PC = 0;
@@ -90,4 +86,4 @@ int main(int argc, char *argv[]) {
     return 0;
 }
 
-#endif /* PARSER_TEST_MAIN */
+#endif 

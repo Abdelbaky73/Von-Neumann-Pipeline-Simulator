@@ -1,15 +1,11 @@
-/* ═══════════════════════════════════════════════════════════════
-   simulator.js — Pipeline Simulator Engine (JavaScript)
-   
-   A faithful JavaScript reimplementation of the C pipeline simulator
-   from Package 1: Spicy Von Neumann Fillet (CSEN 601).
-   
-   Mirrors: pipeline_simulator.c, alu.c, branch.c, parser.c, globals.c
-   ═══════════════════════════════════════════════════════════════ */
-
+/*
+ * ============================================================================
+ * Project: Pipeline Simulator (Package 1)
+ * Author: Omar Abdelbaky
+ * ============================================================================
+ */
 const Simulator = (() => {
 
-  /* ── Opcodes ──────────────────────────────────────────────── */
   const OP = {
     ADD: 0, SUB: 1, MULI: 2, ADDI: 3,
     BNE: 4, ANDI: 5, XORI: 6, J: 7,
@@ -35,7 +31,6 @@ const Simulator = (() => {
     return OPCODE_NAMES[opcode] || '???';
   }
 
-  /* ── Create empty instruction context ─────────────────────── */
   function emptyCtx() {
     return {
       is_active: 0,
@@ -55,7 +50,6 @@ const Simulator = (() => {
     };
   }
 
-  /* ── Simulator State ──────────────────────────────────────── */
   let memory = new Int32Array(2048);
   let registers = new Int32Array(32);
   let PC = 0;
@@ -71,15 +65,10 @@ const Simulator = (() => {
   let MEM_Stage = emptyCtx();
   let WB_Stage  = emptyCtx();
 
-  // Track which instructions are loaded (for timeline display)
   let instructionTexts = [];
 
-  // Timeline data: timeline[instrIndex] = { stages: { cycle: stageName } }
   let timeline = {};
 
-  // Per-cycle stage snapshots: captured after each stage executes but before
-  // the pipeline register is transferred. This keeps the stage panel in sync
-  // with the timeline, both of which reflect "during cycle N" state.
   let cycleStages = {
     IF:  emptyCtx(),
     ID:  emptyCtx(),
@@ -88,12 +77,10 @@ const Simulator = (() => {
     WB:  emptyCtx()
   };
 
-  /* ── Logging helper ───────────────────────────────────────── */
   function addLog(msg, type) {
     log.push({ msg, type: type || 'info' });
   }
 
-  /* ── Parser (mirrors parser.c) ────────────────────────────── */
   function parseRegister(s) {
     s = s.trim().replace(/,/g, '');
     if (s[0] === 'R' || s[0] === 'r') return parseInt(s.substring(1), 10);
@@ -113,7 +100,7 @@ const Simulator = (() => {
     w |= (r2 & 0x1F) << 18;
     w |= (r3 & 0x1F) << 13;
     w |= (shamt & 0x1FFF);
-    return w | 0; // force int32
+    return w | 0; 
   }
 
   function encodeI(op, r1, r2, imm) {
@@ -182,7 +169,6 @@ const Simulator = (() => {
     return instruction_count;
   }
 
-  /* ── Fetch ────────────────────────────────────────────────── */
   function Fetch() {
     if (PC >= instruction_count) {
       fetch_done = true;
@@ -193,7 +179,6 @@ const Simulator = (() => {
     IF_Stage.raw_instruction = memory[PC];
     addLog(`[IF] Fetched 0x${(memory[PC] >>> 0).toString(16).padStart(8, '0')} at PC ${PC}`, 'fetch');
 
-    // Timeline
     if (PC < instruction_count) {
       if (!timeline[PC]) timeline[PC] = {};
       timeline[PC][clock_cycle] = 'IF';
@@ -203,7 +188,6 @@ const Simulator = (() => {
     if (PC >= instruction_count) fetch_done = true;
   }
 
-  /* ── Decode (mirrors pipeline_simulator.c Decode()) ───────── */
   function Decode() {
     const instrAddr = ID_Stage.instruction_address;
 
@@ -222,7 +206,6 @@ const Simulator = (() => {
 
       ID_Stage.address = inst & 0xFFFFFFF;
 
-      // Read from register file, then apply forwarding from pipeline
       ID_Stage.val_r1 = forwardValue(ID_Stage.r1, registers[ID_Stage.r1]);
       ID_Stage.val_r2 = forwardValue(ID_Stage.r2, registers[ID_Stage.r2]);
       ID_Stage.val_r3 = forwardValue(ID_Stage.r3, registers[ID_Stage.r3]);
@@ -259,14 +242,12 @@ const Simulator = (() => {
       addLog(`[ID] Cycle 2: Decode complete for PC ${instrAddr}`, 'decode');
     }
 
-    // Timeline
     if (instrAddr < instruction_count) {
       if (!timeline[instrAddr]) timeline[instrAddr] = {};
       timeline[instrAddr][clock_cycle] = 'ID';
     }
   }
 
-  /* ── Execute ALU (mirrors alu.c) ──────────────────────────── */
   function executeALU() {
     if (!EX_Stage.is_active) return;
     const opcode = EX_Stage.opcode;
@@ -333,7 +314,6 @@ const Simulator = (() => {
     }
   }
 
-  /* ── Execute Branch (mirrors branch.c) ────────────────────── */
   function executeBranch() {
     if (!EX_Stage.is_active) return;
     const opcode = EX_Stage.opcode;
@@ -366,7 +346,6 @@ const Simulator = (() => {
     executeALU();
     executeBranch();
 
-    // Timeline
     const instrAddr = EX_Stage.instruction_address;
     if (EX_Stage.is_active && instrAddr < instruction_count) {
       if (!timeline[instrAddr]) timeline[instrAddr] = {};
@@ -374,12 +353,11 @@ const Simulator = (() => {
     }
   }
 
-  /* ── Memory Access ────────────────────────────────────────── */
   function MemoryAccess() {
     if (!MEM_Stage.is_active) return;
 
     if (MEM_Stage.mem_read) {
-      // LW: read from memory[R2 + IMM]
+
       const addr = (MEM_Stage.val_r2 + MEM_Stage.imm) | 0;
       if (addr >= DATA_START && addr <= DATA_END) {
         MEM_Stage.mem_read_data = memory[addr];
@@ -391,7 +369,7 @@ const Simulator = (() => {
     }
 
     if (MEM_Stage.mem_write) {
-      // SW: write val_r1 to memory[R2 + IMM]
+
       const addr = (MEM_Stage.val_r2 + MEM_Stage.imm) | 0;
       if (addr >= DATA_START && addr <= DATA_END) {
         memory[addr] = MEM_Stage.val_r1;
@@ -405,7 +383,6 @@ const Simulator = (() => {
       addLog(`[MEM] Pass-through for ${opName(MEM_Stage.opcode)} at PC ${MEM_Stage.instruction_address}`, 'memory');
     }
 
-    // Timeline
     const instrAddr = MEM_Stage.instruction_address;
     if (instrAddr < instruction_count) {
       if (!timeline[instrAddr]) timeline[instrAddr] = {};
@@ -413,7 +390,6 @@ const Simulator = (() => {
     }
   }
 
-  /* ── Write Back ───────────────────────────────────────────── */
   function WriteBack() {
     if (!WB_Stage.is_active) return;
 
@@ -425,7 +401,6 @@ const Simulator = (() => {
       addLog(`[WB] No write-back for ${opName(WB_Stage.opcode)} at PC ${WB_Stage.instruction_address}`, 'wb');
     }
 
-    // Timeline
     const instrAddr = WB_Stage.instruction_address;
     if (instrAddr < instruction_count) {
       if (!timeline[instrAddr]) timeline[instrAddr] = {};
@@ -433,28 +408,23 @@ const Simulator = (() => {
     }
   }
 
-  /* ── Data Forwarding ─────────────────────────────────────────
-   * Instead of stalling, grab the value directly from whichever
-   * pipeline stage has already computed it.
-   * Priority: EX > MEM > WB (most recent instruction first).
-   * ────────────────────────────────────────────────────────── */
   function forwardValue(regIdx, defaultValue) {
-    if (regIdx === 0) return 0; // R0 hardwired
-    // EX: alu_result computed at cycle 1
+    if (regIdx === 0) return 0; 
+
     if (EX_Stage.is_active && EX_Stage.reg_write && EX_Stage.dest_reg === regIdx) {
       if (!EX_Stage.mem_to_reg) {
         addLog(`[FWD] R${regIdx} <- EX (PC ${EX_Stage.instruction_address}) = ${EX_Stage.alu_result}`, 'info');
         return EX_Stage.alu_result;
       }
     }
-    // MEM: just moved from EX — alu_result available, mem_read_data NOT yet
+
     if (MEM_Stage.is_active && MEM_Stage.reg_write && MEM_Stage.dest_reg === regIdx) {
       if (!MEM_Stage.mem_to_reg) {
         addLog(`[FWD] R${regIdx} <- MEM (PC ${MEM_Stage.instruction_address}) = ${MEM_Stage.alu_result}`, 'info');
         return MEM_Stage.alu_result;
       }
     }
-    // WB: MemoryAccess already ran, both alu_result and mem_read_data available
+
     if (WB_Stage.is_active && WB_Stage.reg_write && WB_Stage.dest_reg === regIdx) {
       const val = WB_Stage.mem_to_reg ? WB_Stage.mem_read_data : WB_Stage.alu_result;
       addLog(`[FWD] R${regIdx} <- WB (PC ${WB_Stage.instruction_address}) = ${val}`, 'info');
@@ -463,7 +433,6 @@ const Simulator = (() => {
     return defaultValue;
   }
 
-  /* ── Load-Use Hazard (only case that still requires a stall) ── */
   function getSourceRegs(raw) {
     const opcode = (raw >>> 28) & 0xF;
     const r1 = (raw >>> 23) & 0x1F;
@@ -483,7 +452,7 @@ const Simulator = (() => {
     if (!ID_Stage.is_active) return false;
     const { src1, src2 } = getSourceRegs(ID_Stage.raw_instruction);
     if (src1 === -1 && src2 === -1) return false;
-    // Only stall when producer is LW and data hasn't been loaded yet
+
     const checkStages = [EX_Stage, MEM_Stage];
     for (const s of checkStages) {
       if (!s.is_active || !s.reg_write || !s.mem_to_reg) continue;
@@ -496,16 +465,14 @@ const Simulator = (() => {
     return false;
   }
 
-  // Snapshot of IF for UI display (IF is transient — fetched & transferred in same cycle)
   let IF_Snapshot = emptyCtx();
 
-  /* ── Main Clock Step (mirrors the while-loop in pipeline_simulator.c) ─── */
   function step() {
     if (program_done) return false;
 
     clock_cycle++;
-    IF_Snapshot = emptyCtx(); // reset snapshot each cycle
-    // Reset per-cycle stage display snapshots
+    IF_Snapshot = emptyCtx(); 
+
     cycleStages.IF  = emptyCtx();
     cycleStages.ID  = emptyCtx();
     cycleStages.EX  = emptyCtx();
@@ -513,7 +480,6 @@ const Simulator = (() => {
     cycleStages.WB  = emptyCtx();
     addLog(`━━━ Cycle ${clock_cycle} ━━━`, 'cycle');
 
-    // Check termination
     if (fetch_done &&
         !IF_Stage.is_active && !ID_Stage.is_active &&
         !EX_Stage.is_active && !MEM_Stage.is_active && !WB_Stage.is_active) {
@@ -522,15 +488,13 @@ const Simulator = (() => {
       return false;
     }
 
-    // 1. WRITE BACK
     if (WB_Stage.is_active) {
-      // Hazard handling: flush on branch taken
+
       if (WB_Stage.branch_taken) {
         PC = WB_Stage.branch_target;
         fetch_done = (PC < 0 || PC >= instruction_count);
         addLog(`[HAZARD] Branch taken! Flushing EX and ID. PC -> ${PC}`, 'hazard');
 
-        // Mark flushed in timeline
         if (EX_Stage.is_active && EX_Stage.instruction_address < instruction_count) {
           if (!timeline[EX_Stage.instruction_address]) timeline[EX_Stage.instruction_address] = {};
           timeline[EX_Stage.instruction_address][clock_cycle] = 'FL';
@@ -544,23 +508,21 @@ const Simulator = (() => {
         ID_Stage = emptyCtx();
       }
       WriteBack();
-      cycleStages.WB = { ...WB_Stage }; // snapshot WB during this cycle, before clearing
+      cycleStages.WB = { ...WB_Stage }; 
       WB_Stage = emptyCtx();
     }
 
-    // 2. MEMORY
     if (MEM_Stage.is_active) {
       MemoryAccess();
-      cycleStages.MEM = { ...MEM_Stage }; // snapshot MEM during this cycle, before transfer
+      cycleStages.MEM = { ...MEM_Stage }; 
       WB_Stage = { ...MEM_Stage };
       MEM_Stage = emptyCtx();
     }
 
-    // 3. EXECUTE (2 cycles)
     if (EX_Stage.is_active) {
       EX_Stage.cycles_remaining++;
       Execute();
-      cycleStages.EX = { ...EX_Stage }; // snapshot EX during this cycle, before potential transfer
+      cycleStages.EX = { ...EX_Stage }; 
       if (EX_Stage.cycles_remaining === 2) {
         MEM_Stage = { ...EX_Stage };
         MEM_Stage.cycles_remaining = 0;
@@ -568,16 +530,15 @@ const Simulator = (() => {
       }
     }
 
-    // 4. DECODE (2 cycles) — with forwarding + load-use stall
     let stalled = false;
     if (ID_Stage.is_active) {
       if (ID_Stage.cycles_remaining === 0 && checkLoadUseHazard()) {
         stalled = true;
-        cycleStages.ID = { ...ID_Stage }; // instruction is stalled, still in ID
+        cycleStages.ID = { ...ID_Stage }; 
       } else {
         ID_Stage.cycles_remaining++;
         Decode();
-        cycleStages.ID = { ...ID_Stage }; // snapshot ID during this cycle, before potential transfer
+        cycleStages.ID = { ...ID_Stage }; 
         if (ID_Stage.cycles_remaining === 2) {
           EX_Stage = { ...ID_Stage };
           EX_Stage.cycles_remaining = 0;
@@ -586,26 +547,23 @@ const Simulator = (() => {
       }
     }
 
-    // 5. FETCH (odd cycles only, not during a stall, not if ID is still occupied)
     if (!stalled && !ID_Stage.is_active && clock_cycle % 2 !== 0 &&
         !fetch_done && PC >= 0 && PC < instruction_count) {
       IF_Stage.is_active = 1;
       Fetch();
       if (IF_Stage.is_active) {
-        IF_Snapshot = { ...IF_Stage };  // <-- save for UI
-        cycleStages.IF = { ...IF_Stage }; // snapshot IF during this cycle, before transfer to ID
+        IF_Snapshot = { ...IF_Stage };  
+        cycleStages.IF = { ...IF_Stage }; 
         ID_Stage = { ...IF_Stage };
         IF_Stage = emptyCtx();
       }
     }
 
-    // Enforce R0 = 0
     registers[0] = 0;
 
     return true;
   }
 
-  /* ── Public API ───────────────────────────────────────────── */
   function reset() {
     memory = new Int32Array(2048);
     registers = new Int32Array(32);
@@ -630,11 +588,11 @@ const Simulator = (() => {
     const savedRegisters = Array.from(registers);
     const savedDataMemory = Array.from(memory.slice(DATA_START, DATA_END + 1));
     reset();
-    // Restore user-initialized register values (skip R0, which is hardwired to 0)
+
     for (let i = 1; i < 32; i++) {
       registers[i] = savedRegisters[i];
     }
-    // Preserve manually initialized data memory, but clear instruction memory.
+
     for (let i = DATA_START; i <= DATA_END; i++) {
       memory[i] = savedDataMemory[i - DATA_START];
     }

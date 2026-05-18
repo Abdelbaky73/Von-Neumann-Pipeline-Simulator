@@ -1,16 +1,12 @@
-/* ═══════════════════════════════════════════════════════════════
-   app.js — UI Controller for Pipeline Simulator GUI
-   
-   Connects the Simulator engine to the DOM.
-   Handles: theme toggle, editor line numbers, controls,
-            pipeline stage display, register/memory views,
-            timeline table, and log console.
-   ═══════════════════════════════════════════════════════════════ */
-
+/*
+ * ============================================================================
+ * Project: Pipeline Simulator (Package 1)
+ * Author: Omar Abdelbaky
+ * ============================================================================
+ */
 (() => {
   'use strict';
 
-  /* ── DOM References ────────────────────────────────────────── */
   const $  = (sel) => document.querySelector(sel);
   const $$ = (sel) => document.querySelectorAll(sel);
 
@@ -26,7 +22,6 @@
   const timelineHeader = $('#timelineHeader');
   const timelineScroll = $('#timelineScroll');
 
-  /* ── Theme Toggle ──────────────────────────────────────────── */
   const themeToggle = $('#themeToggle');
   const savedTheme = localStorage.getItem('pipeline-theme') || 'dark';
   document.documentElement.setAttribute('data-theme', savedTheme);
@@ -38,7 +33,6 @@
     localStorage.setItem('pipeline-theme', next);
   });
 
-  /* ── Line Numbers ──────────────────────────────────────────── */
   function updateLineNumbers() {
     const lines = codeEditor.value.split('\n').length;
     let html = '';
@@ -54,7 +48,6 @@
   });
   updateLineNumbers();
 
-  /* ── Register Grid Init ────────────────────────────────────── */
   function initRegisters() {
     let html = '';
     for (let i = 0; i < 32; i++) {
@@ -67,8 +60,7 @@
   }
   initRegisters();
 
-  /* ── Memory Grid ────────────────────────────────────────────── */
-  let memSegment = 'instr'; // 'instr' or 'data'
+  let memSegment = 'instr'; 
 
   function renderMemory() {
     const state = Simulator.getState();
@@ -95,7 +87,6 @@
     memoryGrid.innerHTML = html;
   }
 
-  // Show all instruction slots initially
   function renderMemoryFull() {
     renderMemory();
   }
@@ -127,7 +118,7 @@
       $('#memSegData').classList.remove('active');
     }
     renderMemory();
-    // Scroll to the address
+
     const rows = memoryGrid.querySelectorAll('.mem-row');
     for (const row of rows) {
       if (row.querySelector('.mem-addr').textContent === `[${addr}]`) {
@@ -139,7 +130,6 @@
     }
   });
 
-  /* ── Tab Switching ──────────────────────────────────────────── */
   $$('.state-tab').forEach(tab => {
     tab.addEventListener('click', () => {
       $$('.state-tab').forEach(t => t.classList.remove('active'));
@@ -151,16 +141,13 @@
     });
   });
 
-  /* ── Update Pipeline Display ────────────────────────────────── */
   let prevRegisters = new Array(32).fill(0);
 
   function updateUI() {
     const state = Simulator.getState();
 
-    // Cycle counter
     cycleNum.textContent = state.clock_cycle;
 
-    // Status
     if (state.program_done) {
       statusInd.className = 'status-indicator done';
       statusText.textContent = `Done (${state.clock_cycle} cycles)`;
@@ -172,7 +159,6 @@
       statusText.textContent = 'Idle';
     }
 
-    // Pipeline stages
     updateStage('IF', state.IF, {
       'if-pc':  state.IF.is_active ? `${state.IF.instruction_address}` : '—',
       'if-raw': state.IF.is_active ? `0x${(state.IF.raw_instruction >>> 0).toString(16).padStart(8, '0')}` : '—',
@@ -206,7 +192,6 @@
       'wb-value': state.WB.is_active && state.WB.reg_write ? `${state.WB.mem_to_reg ? state.WB.mem_read_data : state.WB.alu_result}` : '—',
     }, state.instructionTexts);
 
-    // Registers
     for (let i = 0; i < 32; i++) {
       const el = $(`#reg-val-${i}`);
       const cell = $(`#reg-${i}`);
@@ -218,7 +203,6 @@
     }
     prevRegisters = [...state.registers];
 
-    // Log
     const newEntries = Simulator.consumeLog();
     for (const entry of newEntries) {
       const div = document.createElement('div');
@@ -228,10 +212,8 @@
     }
     logConsole.scrollTop = logConsole.scrollHeight;
 
-    // Timeline
     updateTimeline(state);
 
-    // Memory (if visible)
     if ($('#tab-memory').classList.contains('active')) {
       renderMemoryFull();
     }
@@ -271,20 +253,17 @@
     return '—';
   }
 
-  /* ── Timeline Table ────────────────────────────────────────── */
   function updateTimeline(state) {
     const tl = state.timeline;
     const maxCycle = state.clock_cycle;
     const instrTexts = state.instructionTexts;
 
-    // Header
     let headerHtml = '<th class="timeline-th timeline-th--instr">Instruction</th>';
     for (let c = 1; c <= maxCycle; c++) {
       headerHtml += `<th class="timeline-th">C${c}</th>`;
     }
     timelineHeader.innerHTML = headerHtml;
 
-    // Body
     let bodyHtml = '';
     for (let i = 0; i < instrTexts.length; i++) {
       bodyHtml += `<tr><td>${instrTexts[i]}</td>`;
@@ -296,13 +275,11 @@
     }
     timelineBody.innerHTML = bodyHtml;
 
-    // Auto-scroll right
     if (timelineScroll) {
       timelineScroll.scrollLeft = timelineScroll.scrollWidth;
     }
   }
 
-  /* ── Controls ──────────────────────────────────────────────── */
   let runTimer = null;
 
   function loadAndReset() {
@@ -337,7 +314,6 @@
     }
   }
 
-  // Step button
   $('#btnStep').addEventListener('click', () => {
     if (runTimer) { clearInterval(runTimer); runTimer = null; setRunButtonState(false); }
 
@@ -355,7 +331,6 @@
     updateUI();
   });
 
-  // Run button
   $('#btnRun').addEventListener('click', () => {
     if (runTimer) {
       clearInterval(runTimer);
@@ -390,7 +365,6 @@
     }, speed);
   });
 
-  // Reset button
   $('#btnReset').addEventListener('click', () => {
     if (runTimer) { clearInterval(runTimer); runTimer = null; }
     setRunButtonState(false);
@@ -403,7 +377,6 @@
     renderMemoryFull();
   });
 
-  // Load sample
   $('#btnLoadSample').addEventListener('click', () => {
     codeEditor.value = `ADDI R1 R0 5
 ADDI R2 R0 10
@@ -424,7 +397,6 @@ J 0`;
     addUILog('Sample program loaded. Press Run or Step to begin.', 'info');
   });
 
-  /* ── Direct Editing (Registers & Memory) ───────────────────── */
   function makeEditable(el, currentValue, onSave) {
     if (el.querySelector('input')) return;
     const input = document.createElement('input');
@@ -440,12 +412,12 @@ J 0`;
     input.style.fontFamily = 'var(--font-mono)';
     input.style.fontSize = 'inherit';
     input.style.textAlign = 'right';
-    
+
     el.innerHTML = '';
     el.appendChild(input);
     input.focus();
     input.select();
-    
+
     let saved = false;
     function save() {
       if (saved) return;
@@ -454,7 +426,7 @@ J 0`;
       if (!isNaN(val)) onSave(val);
       updateUI();
     }
-    
+
     input.addEventListener('blur', save);
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') save();
@@ -500,7 +472,6 @@ J 0`;
     }
   });
 
-  /* ── Initial State ─────────────────────────────────────────── */
   renderMemoryFull();
 
 })();
