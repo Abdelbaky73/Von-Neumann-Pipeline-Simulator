@@ -5,6 +5,18 @@
 #define strcasecmp _stricmp
 #endif
 
+/*
+ * QUICK MAP FOR EVAL - parser.c
+ * mnemonic table: string instruction name -> opcode number.
+ * reg(): turns "R5" into 5.
+ * encode(): packs fields into one raw 32-bit instruction.
+ * parse_program(): reads assembly file and writes raw instructions to memory.
+ *
+ * Important project rule:
+ * Parser only stores the raw encoded instruction in memory.
+ * It does not pass decoded fields to pipeline. Decode stage does that later.
+ */
+
 // This lookup table helps me easily map string mnemonics (like "ADD") 
 // from the assembly file to my internal integer opcodes.
 static const struct { const char *name; int opcode; } MNEMONICS[] = {
@@ -14,7 +26,7 @@ static const struct { const char *name; int opcode; } MNEMONICS[] = {
     {NULL, -1}
 };
 
-// I use this helper to parse register strings (e.g., "R1" or just "1") into integer indices.
+// Register text to number. "R1" and "1" both become 1.
 static int reg(const char *s) {
     return (s[0] == 'R' || s[0] == 'r') ? atoi(s + 1) : atoi(s);
 }
@@ -25,22 +37,21 @@ static int opcode_of(const char *m) {
     return -1;
 }
 
-// This function takes all the parsed components and packs them into a single 32-bit integer.
-// It acts as my assembler, translating human-readable instructions into raw machine code.
+// Pack parsed fields into one 32-bit instruction word.
 static int32_t encode(int op, int r1, int r2, int r3, int shamt, int32_t imm, int32_t addr) {
     int fmt = get_format(op);
     
-    // I always place the 4-bit opcode in the highest bits [31:28].
+    // Opcode always goes in top 4 bits [31:28].
     int32_t w = (op & 0xF) << 28;
     
     if (fmt == FORMAT_R) {
-        // R-Type format: Opcode(4) | R1(5) | R2(5) | R3(5) | Shamt(13)
+        // R: opcode | r1 | r2 | r3 | shamt.
         w |= (r1 & 0x1F) << 23 | (r2 & 0x1F) << 18 | (r3 & 0x1F) << 13 | (shamt & 0x1FFF);
     } else if (fmt == FORMAT_I) {
-        // I-Type format: Opcode(4) | R1(5) | R2(5) | Immediate(18)
+        // I: opcode | r1 | r2 | immediate.
         w |= (r1 & 0x1F) << 23 | (r2 & 0x1F) << 18 | (imm & 0x3FFFF);
     } else { 
-        // J-Type format: Opcode(4) | Address(28)
+        // J: opcode | address.
         w |= (addr & 0x0FFFFFFF);
     }
     return w;
@@ -55,18 +66,18 @@ static char *trim(char *s) {
     return s;
 }
 
-// This is my main parser function. It opens the assembly file and loads it into memory.
+// Main parser. Reads assembly and fills instruction memory.
 int parse_program(const char *filename) {
     FILE *fp = fopen(filename, "r");
     if (!fp) { fprintf(stderr, "[PARSER] Cannot open '%s'\n", filename); return -1; }
 
     char line[512];
-    int addr = 0; // Starts writing at instruction memory address 0.
+    int addr = 0; // instruction memory starts at 0
 
-    // I read the file line by line, up to the instruction memory limit (1023).
+    // Read line by line until instruction memory is full.
     while (fgets(line, sizeof(line), fp) && addr <= INSTR_END) {
         char *t = trim(line);
-        // I skip empty lines and comments that start with '#' or ';'.
+        // Skip blank lines and comments.
         if (!*t || *t == '#' || *t == ';') continue;  
 
         char mn[16]={0}, a1[32]={0}, a2[32]={0}, a3[32]={0};
@@ -78,9 +89,9 @@ int parse_program(const char *filename) {
         int32_t encoded;
         int fmt = get_format(op);
         
-        // Based on the format, I route the parsed arguments to the correct fields in encode().
+        // Put operands in the right fields depending on format.
         if (fmt == FORMAT_R) {
-            // For shifts (SLL/SRL), a3 is actually the shamt, and r3 is 0.
+            // For shifts, third arg is shamt. r3 field stays 0.
             int is_shift = (op == OP_SLL || op == OP_SRL);
             encoded = encode(op, reg(a1), reg(a2),
                              is_shift ? 0 : reg(a3),
@@ -88,11 +99,11 @@ int parse_program(const char *filename) {
         } else if (fmt == FORMAT_I) {
             encoded = encode(op, reg(a1), reg(a2), 0, 0, atoi(a3), 0);
         } else {
-            // J-Type uses only the first argument as an address.
+            // J uses only address.
             encoded = encode(op, 0, 0, 0, 0, 0, atoi(a1));
         }
 
-        // I store the assembled 32-bit machine code directly into my simulated memory.
+        // Store only raw 32-bit word. No extra decoded info.
         memory[addr] = encoded;
         printf("[PARSER] Addr %3d: %-6s %-4s %-4s %-4s  =>  0x%08X\n",
                addr, mn, a1, a2, a3, (unsigned)encoded);

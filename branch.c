@@ -2,40 +2,50 @@
 #include <stdio.h>
 #include "globals.h"
 
+/*
+ * QUICK MAP FOR EVAL - branch.c
+ * execute_branch() is still part of EX stage.
+ * It only cares about BNE and J.
+ * cycle 1 of EX: calculate taken/not taken and target.
+ * cycle 2 of EX: no new calc, just keep timing.
+ *
+ * Important:
+ * This file does NOT flush. It only sets branch_taken and branch_target.
+ * pipeline_simulator.c does the flush later when this instruction reaches WB.
+ */
+
 // This is my secondary execution unit for handling control flow (BNE and J instructions).
 // It runs in the Execute (EX) stage right after my main ALU.
 void execute_branch(void) {
 
-    // Same as my ALU, I check if this stage actually has an instruction to process.
+    // Empty EX stage, skip.
     if (!EX_Stage.is_active) {
         return;
     }
 
     int opcode = EX_Stage.opcode;
 
-    // If it's not a branch or a jump, my branch execution unit just ignores it.
+    // Not BNE/J, so this file has nothing to do.
     if (opcode != OP_BNE && opcode != OP_J) {
         return;
     }
 
-    // Branch calculation happens on the 1st cycle of my 2-cycle Execute stage.
+    // Branch calculation happens only on first EX cycle.
     if (EX_Stage.cycles_remaining == 1) {
 
         switch (opcode) {
 
             case OP_BNE:
-                // For Branch Not Equal, I check if the two source registers hold different values.
+                // BNE: if R1 != R2, jump relative to this instruction address.
 
                 if (EX_Stage.val_r1 != EX_Stage.val_r2) {
-                    // They are different, so the branch is TAKEN.
-                    // I calculate the target PC relative to the current PC using the formula:
-                    // New PC = Current PC + 1 + IMM
+                    // Taken target = branch address + 1 + immediate.
                     EX_Stage.branch_taken  = 1;
                     EX_Stage.branch_target = EX_Stage.instruction_address + 1 + EX_Stage.imm;
                     printf("  [EX] BNE: R1(%d) != R2(%d) -> TAKEN, target = %d\n",
                            EX_Stage.val_r1, EX_Stage.val_r2, EX_Stage.branch_target);
                 } else {
-                    // They are equal, so we just fall through to the next sequential instruction.
+                    // Not taken, normal next instruction continues.
                     EX_Stage.branch_taken  = 0;
                     printf("  [EX] BNE: R1(%d) == R2(%d) -> NOT TAKEN\n",
                            EX_Stage.val_r1, EX_Stage.val_r2);
@@ -43,8 +53,7 @@ void execute_branch(void) {
                 break;
 
             case OP_J:
-                // For an unconditional Jump, I just concatenate the upper 4 bits of the PC
-                // with the 28-bit address provided in the instruction.
+                // J: upper 4 bits of PC + 28-bit address field.
 
                 EX_Stage.branch_taken  = 1;
                 EX_Stage.branch_target =

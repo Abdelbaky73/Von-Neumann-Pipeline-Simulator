@@ -3,6 +3,26 @@
 #include <string.h>
 #include "parser.h"
 
+/*
+ * QUICK MAP FOR EVAL
+ * top: function names + safety max cycles.
+ * main(): resets everything, parses file, then runs clock cycle loop.
+ * main loop: WB -> MEM -> EX -> ID -> IF. This is the pipeline timing.
+ * after main: forwarding + load-use stall stuff.
+ * Fetch(): reads memory[PC], then PC++.
+ * Decode(): splits raw 32-bit instruction into fields.
+ * MemoryAccess()/WriteBack(): data memory + register writes.
+ * bottom: printing each cycle + final registers/memory.
+ *
+ * Things to say if asked:
+ * - Von Neumann: one memory array. 0..1023 instructions, 1024..2047 data.
+ * - IF and MEM not together. We only fetch on odd cycles and only after MEM.
+ * - ID = 2 cycles, EX = 2 cycles, MEM/WB = 1 cycle.
+ * - Parser loads raw ints first. Decode later reads the raw 32-bit int.
+ * - Branch/jump: target is calculated in EX, but flush happens when it reaches
+ *   WB so it matches the Package 1 X+3 drawing. Wrong path EX/ID get cleared.
+ */
+
 void Fetch(void);
 void Decode(void);
 void Execute(void);
@@ -42,10 +62,13 @@ int main(int argc, char *argv[]) {
     printf("  %d instructions loaded\n", num_instructions);
     printf("========================================\n\n");
 
-    // This is my main simulation loop. It represents the processor clock ticks.
+    /*
+     * One loop = one clock cycle.
+     * We do not stop using the formula. Formula is only for checking.
+     * Real stop: no more fetch + all stages empty.
+     */
     while (1) {
 
-        // Stop condition: I check if all instructions are fetched AND my pipeline is completely drained.
         if (program_done && !IF_Stage.is_active && !ID_Stage.is_active &&
             !EX_Stage.is_active && !MEM_Stage.is_active && !WB_Stage.is_active) {
             break;
@@ -66,14 +89,18 @@ int main(int argc, char *argv[]) {
 
         printf("\n--- Cycle %d ---\n", clock_cycle);
 
-        // I process pipeline stages in REVERSE order (WB -> MEM -> EX -> ID -> IF)
-        // This is crucial to prevent overwriting the pipeline registers before they transfer!
+        /*
+         * Run backwards: WB, MEM, EX, ID, IF.
+         * If we run IF first, it can mess ID before ID is done this cycle.
+         */
         if (WB_Stage.is_active) {
             cycle_WB = WB_Stage;
 
-            // HAZARD HANDLING: Delayed flush matching the TA's X+3 timeline.
-            // The branch_taken flag rides the baton all the way to WB.
-            // If the branch was taken, I flush the wrong instructions currently in EX and ID.
+            /*
+             * Control hazard.
+             * branch_taken was set earlier in EX. It travels with the instruction.
+             * Here at WB we redirect PC and kill the wrong EX/ID instructions.
+             */
             if (WB_Stage.branch_taken) {
                 PC = WB_Stage.branch_target; 
                 program_done = (PC < 0 || PC >= instruction_count);
@@ -94,12 +121,14 @@ int main(int argc, char *argv[]) {
             memset(&MEM_Stage, 0, sizeof(InstructionContext));
         }
 
-        // 3. EXECUTE (Takes 2 cycles)
+        /* EX is 2 cycles. cycles_remaining goes 1 then 2. */
         if (EX_Stage.is_active) {
             EX_Stage.cycles_remaining++;
 
-            // I call Execute() twice, but the inner ALU/Branch functions ensure
-            // computation only happens on the first cycle.
+            /*
+             * Execute runs twice because EX takes 2 cycles.
+             * Real math/branch calc is cycle 1. Cycle 2 is just timing.
+             */
             Execute();
             cycle_EX = EX_Stage;
 
@@ -111,6 +140,11 @@ int main(int argc, char *argv[]) {
         }
 
         if (ID_Stage.is_active) {
+            /*
+             * Load-use hazard.
+             * Normal ALU deps can forward. LW is different because value comes
+             * after MEM. So if ID needs that loaded reg, hold ID here.
+             */
             if (ID_Stage.cycles_remaining == 0 && check_load_use_hazard()) {
                 printf("  [STALL] Load-use hazard — pipeline stalled\n");
                 cycle_ID = ID_Stage;
@@ -126,6 +160,11 @@ int main(int argc, char *argv[]) {
             }
         }
 
+        /*
+         * Fetch rule:
+         * odd cycles only, ID must be free, no stall.
+         * Fetch() reads memory[PC], then increments PC.
+         */
         int stalled = (ID_Stage.is_active && ID_Stage.cycles_remaining == 0);
         if (!stalled && !ID_Stage.is_active && clock_cycle % 2 != 0 &&
             !program_done && PC >= INSTR_START && PC <= INSTR_END) {
@@ -156,6 +195,11 @@ int main(int argc, char *argv[]) {
 int32_t forward_value(int reg_idx, int32_t default_val) {
     if (reg_idx == 0) return 0;
 
+    /*
+     * Forward newest value first:
+     * EX first, then MEM, then WB.
+     * Do not forward LW from EX/MEM because loaded data is not ready yet.
+     */
     if (EX_Stage.is_active && EX_Stage.reg_write && EX_Stage.dest_reg == reg_idx && !EX_Stage.mem_to_reg) {
         printf("  [FWD] R%d <- EX (PC %d) = %d\n", reg_idx, EX_Stage.instruction_address, EX_Stage.alu_result);
         return EX_Stage.alu_result;
@@ -175,6 +219,7 @@ int32_t forward_value(int reg_idx, int32_t default_val) {
 }
 
 static void get_source_regs(int32_t raw, int *src1, int *src2) {
+    /* Which regs does this instruction read? Needed for stall check. */
     int opcode = (raw >> 28) & 0xF;
     int r1     = (raw >> 23) & 0x1F;
     int r2     = (raw >> 18) & 0x1F;
@@ -210,6 +255,10 @@ int check_load_use_hazard(void) {
 
 void Fetch(void) {
 
+    /*
+     * Stop by instruction_count, not by memory word == 0.
+     * ADD R0 R0 R0 can encode to 0, so 0 is still a real instruction.
+     */
     if (PC >= instruction_count) {
         program_done = 1;
         IF_Stage.is_active = 0; 
@@ -234,6 +283,10 @@ void Decode(void) {
     if (ID_Stage.cycles_remaining == 1) {
         int32_t inst = ID_Stage.raw_instruction;
 
+        /*
+         * Decode from raw instruction only.
+         * Parser does not give us hidden fields. This is the project rule.
+         */
         ID_Stage.opcode = (inst >> 28) & 0xF;
         ID_Stage.r1     = (inst >> 23) & 0x1F;
         ID_Stage.r2     = (inst >> 18) & 0x1F;
@@ -261,6 +314,7 @@ void Decode(void) {
         switch (ID_Stage.opcode) {
             case 0: 
             case 1: 
+                /* ADD/SUB: R1,R2 are sources. R3 is dest. */
                 ID_Stage.reg_write = 1;
                 ID_Stage.dest_reg = ID_Stage.r3; 
                 break;
@@ -271,11 +325,13 @@ void Decode(void) {
             case 3: 
             case 5: 
             case 6: 
+                /* These write result into R1. */
                 ID_Stage.reg_write = 1;
                 ID_Stage.dest_reg = ID_Stage.r1; 
                 break;
 
             case 10: 
+                /* LW: data from memory goes to R1 in WB. */
                 ID_Stage.reg_write = 1;
                 ID_Stage.mem_read = 1;
                 ID_Stage.mem_to_reg = 1;
@@ -283,12 +339,13 @@ void Decode(void) {
                 break;
 
             case 11: 
+                /* SW: writes memory in MEM. No register write. */
                 ID_Stage.mem_write = 1;
                 break;
 
             case 4: 
             case 7: 
-
+                /* BNE/J only affect PC. No reg/data write. */
                 break;
         }
 
@@ -311,6 +368,10 @@ void MemoryAccess(void) {
 
         int32_t effective_addr = MEM_Stage.val_r2 + MEM_Stage.imm;
 
+        /*
+         * Data segment only 1024..2047.
+         * This prevents SW from overwriting instruction memory.
+         */
         if (effective_addr >= DATA_START && effective_addr <= DATA_END) {
             MEM_Stage.mem_read_data = memory[effective_addr];
             printf("  [MEM] LW: Read memory[%d] = %d\n",
@@ -355,6 +416,10 @@ void WriteBack(void) {
             printf("  [WB] R%d = %d\n", dest, write_value);
         } else if (dest == 0) {
 
+            /*
+             * R0 rule.
+             * Instruction still goes through pipeline, but write is ignored.
+             */
             printf("  [WB] Write to R0 discarded (R0 is hardwired to 0)\n");
         } else {
             printf("  [WB] No write-back (dest_reg = %d)\n", dest);

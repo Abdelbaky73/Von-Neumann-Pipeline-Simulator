@@ -6,6 +6,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*
+ * QUICK MAP FOR EVAL - globals.h
+ * constants: memory ranges, registers, opcode numbers, bit sizes.
+ * InstructionContext: the "packet" carried between pipeline stages.
+ * extern variables: real CPU state lives in globals.c.
+ *
+ * Memory:
+ * memory[0..1023] = instructions.
+ * memory[1024..2047] = data.
+ *
+ * R0:
+ * register 0 is hardwired to zero. Writes are ignored later in WB.
+ */
+
 #define MEM_SIZE          2048
 #define INSTR_START       0
 #define INSTR_END         1023
