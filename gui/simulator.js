@@ -628,15 +628,15 @@ const Simulator = (() => {
 
   function loadProgram(text) {
     const savedRegisters = Array.from(registers);
-    const savedMemory = Array.from(memory);
+    const savedDataMemory = Array.from(memory.slice(DATA_START, DATA_END + 1));
     reset();
     // Restore user-initialized register values (skip R0, which is hardwired to 0)
     for (let i = 1; i < 32; i++) {
       registers[i] = savedRegisters[i];
     }
-    // Restore user-initialized memory values
-    for (let i = 0; i < 2048; i++) {
-      memory[i] = savedMemory[i];
+    // Preserve manually initialized data memory, but clear instruction memory.
+    for (let i = DATA_START; i <= DATA_END; i++) {
+      memory[i] = savedDataMemory[i - DATA_START];
     }
     parseProgram(text);
   }
